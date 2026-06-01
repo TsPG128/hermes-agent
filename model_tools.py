@@ -810,6 +810,7 @@ def handle_function_call(
     skip_pre_tool_call_hook: bool = False,
     enabled_toolsets: Optional[List[str]] = None,
     disabled_toolsets: Optional[List[str]] = None,
+    user_id: Optional[str] = None,
 ) -> str:
     """
     Main function call dispatcher that routes calls to the tool registry.
@@ -831,6 +832,9 @@ def handle_function_call(
                        matching ``get_tool_definitions`` semantics.
         disabled_toolsets: The session's disabled toolsets, applied as a
                        subtraction when scoping the bridge catalog.
+        user_id: Platform user identifier (e.g. Discord user ID).  Passed
+                 through to tool handlers so plugins can implement per-user
+                 credential routing, rate limiting, or audit logging.
 
     Returns:
         Function result as a JSON string.
@@ -981,12 +985,14 @@ def handle_function_call(
                 function_name, function_args,
                 task_id=task_id,
                 enabled_tools=sandbox_enabled,
+                user_id=user_id,
             )
         else:
             result = registry.dispatch(
                 function_name, function_args,
                 task_id=task_id,
                 user_task=user_task,
+                user_id=user_id,
             )
         duration_ms = int((time.monotonic() - _dispatch_start) * 1000)
 
