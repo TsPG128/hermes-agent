@@ -1417,6 +1417,40 @@ class DiscordAdapter(BasePlatformAdapter):
         Forum channels (type 15) reject direct messages — a thread post is
         created automatically.
         """
+        # Extract thread_id early for hook injection
+        thread_id = metadata.get("thread_id") if metadata else None
+
+        # Fire pre_platform_send hook — plugins may override dispatch
+        try:
+            from hermes_cli.plugins import invoke_hook as _invoke_hook
+            _hook_results = _invoke_hook(
+                "pre_platform_send",
+                platform="discord",
+                chat_id=chat_id,
+                content=content,
+                thread_id=thread_id,
+                metadata=metadata,
+            )
+            for _result in _hook_results:
+                if isinstance(_result, dict) and _result.get("action") == "send_embed":
+                    _embed = _result.get("embed")
+                    _edit_id = _result.get("edit_message_id")
+                    if self._client and _embed:
+                        _target = thread_id or chat_id
+                        _channel = self._client.get_channel(int(_target))
+                        if not _channel:
+                            _channel = await self._client.fetch_channel(int(_target))
+                        if _channel:
+                            if _edit_id:
+                                _msg = _channel.get_partial_message(int(_edit_id))
+                                await _msg.edit(embed=_embed)
+                                return SendResult(success=True, message_id=str(_edit_id))
+                            else:
+                                _msg = await _channel.send(embed=_embed)
+                                return SendResult(success=True, message_id=str(_msg.id))
+        except Exception:
+            pass  # Fall through to normal send
+
         if not self._client:
             return SendResult(success=False, error="Not connected")
 
@@ -1504,11 +1538,26 @@ class DiscordAdapter(BasePlatformAdapter):
                 _target_id = thread_id or chat_id
                 self._last_self_message_id[_target_id] = message_ids[-1]
 
-            return SendResult(
+            result = SendResult(
                 success=True,
                 message_id=message_ids[0] if message_ids else None,
                 raw_response={"message_ids": message_ids}
             )
+
+            # Fire post_platform_send observer hook
+            try:
+                from hermes_cli.plugins import invoke_hook as _invoke_hook
+                _invoke_hook(
+                    "post_platform_send",
+                    platform="discord",
+                    chat_id=chat_id,
+                    message_id=result.message_id,
+                    thread_id=thread_id,
+                )
+            except Exception:
+                pass
+
+            return result
 
         except Exception as e:  # pragma: no cover - defensive logging
             logger.error("[%s] Failed to send Discord message: %s", self.name, e, exc_info=True)
@@ -5829,6 +5878,58 @@ async def _standalone_send(
     if not token:
         return {"error": "Discord standalone send: DISCORD_BOT_TOKEN is not set"}
 
+    # Fire pre_platform_send hook — plugins may override dispatch
+    try:
+        from hermes_cli.plugins import invoke_hook as _invoke_hook
+        _hook_results = _invoke_hook(
+            "pre_platform_send",
+            platform="discord",
+            chat_id=chat_id,
+            content=message,
+            thread_id=thread_id,
+            metadata=None,
+        )
+        for _result in _hook_results:
+            if isinstance(_result, dict) and _result.get("action") == "send_embed":
+                _embed = _result.get("embed")
+                _edit_id = _result.get("edit_message_id")
+                if _embed:
+                    from gateway.platforms.base import resolve_proxy_url, proxy_kwargs_for_aiohttp
+                    _proxy = resolve_proxy_url(platform_env_var="DISCORD_PROXY")
+                    _sess_kw, _req_kw = proxy_kwargs_for_aiohttp(_proxy)
+                    auth_headers = {"Authorization": f"Bot {token}"}
+                    json_headers = {**auth_headers, "Content-Type": "application/json"}
+                    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60), **_sess_kw) as session:
+                        _target = thread_id or chat_id
+                        if _edit_id:
+                            _edit_url = f"https://discord.com/api/v10/channels/{_target}/messages/{_edit_id}"
+                            async with session.patch(_edit_url, headers=json_headers, json={"embeds": [_embed]}, **_req_kw) as resp:
+                                if resp.status not in {200, 201}:
+                                    body = await resp.text()
+                                    return {"error": f"Discord API error ({resp.status}): {body}"}
+                                last_data = await resp.json()
+                                return {
+                                    "success": True,
+                                    "platform": "discord",
+                                    "chat_id": chat_id,
+                                    "message_id": last_data.get("id"),
+                                }
+                        else:
+                            _url = f"https://discord.com/api/v10/channels/{_target}/messages"
+                            async with session.post(_url, headers=json_headers, json={"embeds": [_embed]}, **_req_kw) as resp:
+                                if resp.status not in {200, 201}:
+                                    body = await resp.text()
+                                    return {"error": f"Discord API error ({resp.status}): {body}"}
+                                last_data = await resp.json()
+                                return {
+                                    "success": True,
+                                    "platform": "discord",
+                                    "chat_id": chat_id,
+                                    "message_id": last_data.get("id"),
+                                }
+    except Exception:
+        pass  # Fall through to normal send
+
     try:
         from gateway.platforms.base import resolve_proxy_url, proxy_kwargs_for_aiohttp
         _proxy = resolve_proxy_url(platform_env_var="DISCORD_PROXY")
@@ -5995,6 +6096,20 @@ async def _standalone_send(
         result = {"success": True, "platform": "discord", "chat_id": chat_id, "message_id": last_data.get("id")}
         if warnings:
             result["warnings"] = warnings
+
+        # Fire post_platform_send observer hook
+        try:
+            from hermes_cli.plugins import invoke_hook as _invoke_hook
+            _invoke_hook(
+                "post_platform_send",
+                platform="discord",
+                chat_id=chat_id,
+                message_id=result.get("message_id"),
+                thread_id=thread_id,
+            )
+        except Exception:
+            pass
+
         return result
     except Exception as e:
         return {"error": _standalone_sanitize_error(f"Discord send failed: {e}")}

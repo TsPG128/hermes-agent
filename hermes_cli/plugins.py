@@ -164,6 +164,18 @@ VALID_HOOKS: Set[str] = {
     #   choice: "once" | "session" | "always" | "deny" | "timeout"
     "pre_approval_request",
     "post_approval_response",
+    # Outgoing platform send hook. Fired before a message is sent to any
+    # platform adapter (Discord, Telegram, Slack, etc.). Plugins may return a
+    # dict to override the send behavior:
+    #   {"action": "send_embed", "embed": {...}, "edit_message_id": "..."}
+    #     -> send embed via channel.send(embed=) or channel.fetch_message(id).edit(embed=)
+    #   {"action": "allow"} / None -> normal text dispatch
+    # Kwargs: platform: str, chat_id: str, content: str, thread_id: Optional[str].
+    "pre_platform_send",
+    # Fired after a platform message has been sent successfully.
+    # Observers only — return values are ignored.
+    # Kwargs: platform: str, chat_id: str, message_id: str, thread_id: Optional[str]
+    "post_platform_send",
 }
 
 ENTRY_POINTS_GROUP = "hermes_agent.plugins"
