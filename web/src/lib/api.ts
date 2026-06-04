@@ -14,7 +14,8 @@ function readBasePath(): string {
   return withLead.replace(/\/+$/, "");
 }
 
-export const HERMES_BASE_PATH = readBasePath();
+const HERMES_IMPORT_META_BASE_PATH = new URL(/* @vite-ignore */ "..", import.meta.url).pathname.replace(/\/$/, ""); /* HA-ADDON-IMPORT-META-FALLBACK-PATCHED */
+export const HERMES_BASE_PATH = readBasePath() || HERMES_IMPORT_META_BASE_PATH;
 const BASE = HERMES_BASE_PATH;
 
 import type { DashboardTheme } from "@/themes/types";

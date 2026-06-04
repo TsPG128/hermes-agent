@@ -58,6 +58,9 @@ function hermesDevToken(): Plugin {
 }
 
 export default defineConfig({
+  /* HA-ADDON-BASE-INJECTED */
+  base: "./",
+
   plugins: [react(), tailwindcss(), hermesDevToken()],
   resolve: {
     alias: {
